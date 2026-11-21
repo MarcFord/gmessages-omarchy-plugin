@@ -1062,7 +1062,7 @@ Panel {
 
           Repeater {
             model: [
-              { label: "Theme urgent (default)", value: "" },
+              { label: "Urgent (default)", value: "" },
               { label: "Accent", value: "accent" },
               { label: "Foreground", value: "foreground" },
               { label: "Muted", value: "muted" },
