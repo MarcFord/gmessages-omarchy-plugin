@@ -119,14 +119,21 @@ Panel {
   // names or a validated hex value ever reach the command line.
   function applyBadgeColor(value) {
     var raw = String(value === undefined || value === null ? "" : value).trim()
-    if (raw !== "" && !/^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(raw)) {
-      root.badgeApplyError = "Use a hex colour such as #89b4fa"
+    var lowered = raw.toLowerCase()
+    // Theme names are the normal case for the swatches; hex is only for the
+    // custom field. Both must be accepted or every theme click errors out.
+    var isThemeName = ["", "urgent", "accent", "foreground", "background",
+                       "muted"].indexOf(lowered) >= 0
+    var isHex = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(raw)
+    if (!isThemeName && !isHex) {
+      root.badgeApplyError = "Use a theme colour or hex such as #89b4fa"
       return
     }
     root.badgeApplyError = ""
     if (badgeColorProc.running) return
     badgeColorProc.command = [
-      "omarchy", "bar", "set", "marcford.gmessages", "badgeColor", raw
+      "omarchy", "bar", "set", "marcford.gmessages", "badgeColor",
+      isThemeName ? lowered : raw
     ]
     badgeColorProc.running = true
   }
