@@ -86,6 +86,53 @@ Panel {
     copiedTimer.restart()
   }
 
+  // Message bubbles show plain text, but http(s) URLs are turned into anchors
+  // so a link from a message can be opened directly in the browser. Everything
+  // is HTML-escaped first: a message is untrusted input and must never be able
+  // to inject markup into the bubble.
+  function linkifyMessage(text) {
+    var raw = text === undefined || text === null ? "" : String(text)
+
+    function esc(s) {
+      return String(s).replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;")
+    }
+    function cssColor(c) {
+      var color = typeof c === "string" ? Qt.color(c) : c
+      if (!color) return "#89b4fa"
+      function hex(v) {
+        var h = Math.round(v * 255).toString(16)
+        return h.length === 1 ? "0" + h : h
+      }
+      return "#" + hex(color.r) + hex(color.g) + hex(color.b)
+    }
+
+    var linkColor = cssColor(Color.accent)
+    var pattern = /https?:\/\/[^\s<>"']+/gi
+    var result = ""
+    var last = 0
+    var match
+    while ((match = pattern.exec(raw)) !== null) {
+      // Sentence punctuation immediately after a URL is not part of it.
+      var url = match[0].replace(/[.,;:!?]+$/, "")
+      if (url === "") continue
+      result += esc(raw.slice(last, match.index))
+      result += '<a href="' + esc(url) + '"><font color="' + linkColor + '"><u>'
+        + esc(url) + '</u></font></a>'
+      last = match.index + url.length
+    }
+    result += esc(raw.slice(last))
+    return result
+  }
+
+  function openMessageLink(url) {
+    if (!/^https?:\/\//i.test(url)) return
+    Qt.openUrlExternally(url)
+  }
+
   Timer {
     id: copiedTimer
     interval: 1200
@@ -2640,13 +2687,15 @@ Panel {
               height: visible ? implicitHeight : 0
               text: {
                 if (!rowRoot.msg) return ""
-                if (rowRoot.msg.deleted) return "Message deleted"
-                return rowRoot.msg.text || ""
+                if (rowRoot.msg.deleted) return root.linkifyMessage("Message deleted")
+                return root.linkifyMessage(rowRoot.msg.text || "")
               }
               color: rowRoot.msg && rowRoot.msg.deleted ? root.dim : root.foreground
               font.italic: rowRoot.msg ? rowRoot.msg.deleted === true : false
               wrapMode: TextEdit.Wrap
-              textFormat: TextEdit.PlainText
+              // RichText is needed for anchors. linkifyMessage escapes the
+              // message first, so only URLs we detected become markup.
+              textFormat: TextEdit.RichText
               font.family: root.fontFamily
               font.pixelSize: Style.font.body
 
@@ -2658,6 +2707,14 @@ Panel {
               // Keep the caret out of a message the user is only reading.
               activeFocusOnPress: true
               cursorVisible: false
+
+              // Clicking a detected URL opens it through the desktop's
+              // configured browser (Zen here), not inside the shell.
+              onLinkActivated: function(link) { root.openMessageLink(link) }
+
+              HoverHandler {
+                cursorShape: bubbleText.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor
+              }
 
               onSelectedTextChanged: root.textSelected = selectedText !== ""
 
