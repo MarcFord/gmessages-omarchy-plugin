@@ -112,10 +112,11 @@ the device from your phone.
 Settings live in the bar widget entry in `~/.config/omarchy/shell.json`, and
 are editable from **Setup → Plugins**:
 
-| Key           | Default              | Meaning                                     |
-|---------------|----------------------|---------------------------------------------|
-| `autostart`   | `true`               | Try to start the systemd unit if unreachable |
-| `serviceName` | `gmessagesd.service` | Unit to start when `autostart` is on         |
+| Key           | Default              | Meaning                                                                                     |
+|---------------|----------------------|---------------------------------------------------------------------------------------------|
+| `autostart`   | `true`               | Try to start the systemd unit if unreachable                                                 |
+| `serviceName` | `gmessagesd.service` | Unit to start when `autostart` is on                                                         |
+| `badgeColor`  | `""`                 | Unread badge colour: theme name (`accent`, `foreground`, `background`, `muted`, `urgent`) or hex |
 
 ## Files
 
