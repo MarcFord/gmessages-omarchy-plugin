@@ -109,8 +109,10 @@ the device from your phone.
 
 ## Configuration
 
-Settings live in the bar widget entry in `~/.config/omarchy/shell.json`, and
-are editable from **Setup → Plugins**:
+Settings live in the bar widget entry in `~/.config/omarchy/shell.json`. Change
+them with `omarchy bar set marcford.gmessages <key> <value>`. The unread badge
+colour can also be changed from the palette button at the top of the Messages
+panel:
 
 | Key           | Default              | Meaning                                                                                     |
 |---------------|----------------------|---------------------------------------------------------------------------------------------|

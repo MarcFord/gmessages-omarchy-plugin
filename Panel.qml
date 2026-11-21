@@ -80,10 +80,55 @@ Panel {
   property string gifError: ""
   // Brief confirmation, so a copy is not silent.
   property bool copied: false
+  // Badge colour picker, opened from the palette button in the header.
+  property bool badgePickerOpen: false
+  property string badgeApplyError: ""
 
   function flashCopied() {
     root.copied = true
     copiedTimer.restart()
+  }
+
+  // Resolve a badgeColor setting the same way Widget.qml does, so the picker
+  // previews exactly what the bar will render.
+  function badgePreviewColor(value) {
+    var raw = String(value === undefined || value === null ? "" : value).trim().toLowerCase()
+    switch (raw) {
+      case "":
+      case "urgent":
+        return Color.urgent
+      case "accent":
+        return Color.accent
+      case "foreground":
+        return Color.foreground
+      case "background":
+        return Color.background
+      case "muted":
+        return Color.muted
+      default:
+        try {
+          var parsed = Qt.color(raw)
+          if (parsed && parsed.a > 0) return parsed
+        } catch (e) {}
+        return Color.urgent
+    }
+  }
+
+  // The shell owns shell.json, so persist through its bar command rather than
+  // writing the config from inside the shell process. Only the fixed theme
+  // names or a validated hex value ever reach the command line.
+  function applyBadgeColor(value) {
+    var raw = String(value === undefined || value === null ? "" : value).trim()
+    if (raw !== "" && !/^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(raw)) {
+      root.badgeApplyError = "Use a hex colour such as #89b4fa"
+      return
+    }
+    root.badgeApplyError = ""
+    if (badgeColorProc.running) return
+    badgeColorProc.command = [
+      "omarchy", "bar", "set", "marcford.gmessages", "badgeColor", raw
+    ]
+    badgeColorProc.running = true
   }
 
   // Message bubbles show plain text, but http(s) URLs are turned into anchors
@@ -725,6 +770,19 @@ Panel {
     onExited: root.playingKey = ""
   }
 
+  // Persists a badge colour choice through `omarchy bar set`.
+  Process {
+    id: badgeColorProc
+    onExited: function(code) {
+      if (code !== 0) {
+        root.badgeApplyError = "Could not save colour (exit " + code + ")"
+        return
+      }
+      root.badgeApplyError = ""
+      root.badgePickerOpen = false
+    }
+  }
+
   Process {
     id: captureProc
     onExited: function(code) {
@@ -920,9 +978,24 @@ Panel {
           onClicked: root.refresh()
         }
 
+        PanelActionButton {
+          id: badgeBtn
+          anchors.right: refreshBtn.left
+          anchors.rightMargin: Style.space(6)
+          anchors.verticalCenter: parent.verticalCenter
+          iconText: "󰏘"
+          tooltipText: "Unread badge colour"
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          onClicked: {
+            root.badgeApplyError = ""
+            root.badgePickerOpen = !root.badgePickerOpen
+          }
+        }
+
         Text {
           id: statusText
-          anchors.right: refreshBtn.left
+          anchors.right: badgeBtn.left
           anchors.rightMargin: Style.space(8)
           anchors.verticalCenter: parent.verticalCenter
           text: Model.statusLine(gm.status)
@@ -938,6 +1011,120 @@ Panel {
         anchors.right: parent.right
         anchors.top: headerArea.bottom
         anchors.topMargin: Style.space(6)
+      }
+
+      // Badge colour picker. Lives in the panel rather than a separate
+      // settings window: the shell has no GUI for third-party widget settings.
+      Rectangle {
+        id: badgePicker
+        visible: root.badgePickerOpen
+        anchors.right: parent.right
+        anchors.top: headerArea.bottom
+        anchors.topMargin: Style.space(6)
+        z: 220
+        width: Style.space(240)
+        height: badgePickerColumn.implicitHeight + Style.space(16)
+        radius: Style.space(8)
+        color: Color.popups.background
+        border.width: 1
+        border.color: Color.popups.border
+
+        // Stops clicks on the picker chrome from falling through to the
+        // conversation list underneath.
+        MouseArea {
+          anchors.fill: parent
+          hoverEnabled: true
+          acceptedButtons: Qt.AllButtons
+        }
+
+        Column {
+          id: badgePickerColumn
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: parent.top
+          anchors.margins: Style.space(8)
+          spacing: Style.space(5)
+
+          Text {
+            text: "Unread badge colour"
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+            font.bold: true
+          }
+
+          Repeater {
+            model: [
+              { label: "Theme urgent (default)", value: "" },
+              { label: "Accent", value: "accent" },
+              { label: "Foreground", value: "foreground" },
+              { label: "Muted", value: "muted" },
+              { label: "Background", value: "background" }
+            ]
+            delegate: Item {
+              width: badgePickerColumn.width
+              height: Style.space(22)
+
+              Rectangle {
+                id: swatch
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: Style.space(16)
+                height: width
+                radius: width / 2
+                color: root.badgePreviewColor(modelData.value)
+                border.width: 1
+                border.color: Color.popups.border
+              }
+
+              Text {
+                anchors.left: swatch.right
+                anchors.leftMargin: Style.space(8)
+                anchors.verticalCenter: parent.verticalCenter
+                text: modelData.label
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.applyBadgeColor(modelData.value)
+              }
+            }
+          }
+
+          Row {
+            width: badgePickerColumn.width
+            spacing: Style.space(6)
+
+            TextField {
+              id: badgeHex
+              width: badgePickerColumn.width - Style.space(30)
+              placeholderText: "or #89b4fa"
+              foreground: root.foreground
+              onAccepted: root.applyBadgeColor(text)
+            }
+
+            PanelActionButton {
+              anchors.verticalCenter: parent.verticalCenter
+              iconText: "󰄲"
+              tooltipText: "Apply custom colour"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onClicked: root.applyBadgeColor(badgeHex.text)
+            }
+          }
+
+          Text {
+            visible: root.badgeApplyError !== ""
+            text: root.badgeApplyError
+            color: Color.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+        }
       }
 
       // ---- body: pairing, daemon-down, or the client ----
