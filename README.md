@@ -134,7 +134,9 @@ panel:
 ## Using it
 
 Click the bar icon to open the panel. Pick a conversation on the left, read the
-thread on the right, type in the composer and press Enter (or Send).
+thread on the right, type in the composer and press Enter (or Send). The bar
+badge counts unread threads among the conversations listed there (up to 50), so
+it never points at a thread the panel cannot show.
 
 Message text can be selected with the mouse and copied with Ctrl+C; Ctrl+A
 selects the whole message. Right-clicking a bubble copies the entire message

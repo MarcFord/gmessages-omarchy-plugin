@@ -33,7 +33,7 @@ type Daemon struct {
 	auth    *libgm.AuthData
 	status  wire.Status
 	convs   map[string]wire.Conversation
-	order   []string // conversation IDs, newest first
+	order   []string // conversation IDs in display order: pinned first, then newest first, capped at convListLimit
 	selfIDs map[string]bool
 
 	media   *mediaCache
@@ -261,10 +261,15 @@ func (d *Daemon) setState(state wire.ConnState, errMsg string) {
 	d.publish(wire.EventStatus, st)
 }
 
+// unreadCountLocked counts unread threads in the capped display order, not in
+// the whole cache. The panel only receives d.order, so an older unread thread
+// pushed past convListLimit would otherwise make the badge promise a message
+// the list cannot show. reorderLocked refreshes the order whenever
+// conversations change.
 func (d *Daemon) unreadCountLocked() int {
 	n := 0
-	for _, c := range d.convs {
-		if c.Unread {
+	for _, id := range d.order {
+		if d.convs[id].Unread {
 			n++
 		}
 	}
