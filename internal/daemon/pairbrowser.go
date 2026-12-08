@@ -71,11 +71,5 @@ func (d *Daemon) PairFromBrowser() error {
 }
 
 func (d *Daemon) setPairError(msg, hint string) {
-	d.mu.Lock()
-	d.status.State = wire.StateError
-	d.status.Error = msg
-	d.status.Hint = hint
-	st := d.status
-	d.mu.Unlock()
-	d.publish(wire.EventStatus, st)
+	d.setError(msg, hint)
 }

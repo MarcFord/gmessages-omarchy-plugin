@@ -47,13 +47,7 @@ type Daemon struct {
 	// reactionOrder bounds the map above; see trimReactionsLocked.
 	reactionOrder []string
 
-	// pairGeneration increments on every completed pairing. An automatic
-	// re-pair waits on this rather than on the connection state: the long poll
-	// can recover on its own and report "connected" while a pairing is still
-	// in flight, and treating that as success leaves the phone showing a
-	// prompt nobody is waiting for.
-	pairGeneration int
-	cookies        cookieRefresher
+	cookies cookieRefresher
 
 	// Maintenance starts either after a stored session connects or after a
 	// fresh pairing, whichever happens first, and must run exactly once. It is
@@ -242,8 +236,14 @@ func (d *Daemon) publish(name string, data any) {
 	}
 }
 
+// setState moves the daemon to state and publishes the new status. A status
+// identical to the last one is not published again: the same failure can
+// arrive many times over (one per failing request, one per long-poll error)
+// and each would otherwise push a redundant frame to the panel. Every field
+// of Status is comparable, so equality covers all of them.
 func (d *Daemon) setState(state wire.ConnState, errMsg string) {
 	d.mu.Lock()
+	prev := d.status
 	d.status.State = state
 	d.status.Error = errMsg
 	// Hint belongs to the error it was set with; a new state invalidates it.
@@ -257,7 +257,26 @@ func (d *Daemon) setState(state wire.ConnState, errMsg string) {
 	d.status.Unread = d.unreadCountLocked()
 	st := d.status
 	d.mu.Unlock()
-	d.publish(wire.EventStatus, st)
+	if st != prev {
+		d.publish(wire.EventStatus, st)
+	}
+}
+
+// setError parks the daemon in the error state with a hint naming the next
+// step. Like setState it stays silent when nothing has changed.
+func (d *Daemon) setError(msg, hint string) {
+	d.mu.Lock()
+	prev := d.status
+	d.status.State = wire.StateError
+	d.status.Error = msg
+	d.status.Hint = hint
+	d.status.QRURL = ""
+	d.status.Emoji = ""
+	st := d.status
+	d.mu.Unlock()
+	if st != prev {
+		d.publish(wire.EventStatus, st)
+	}
 }
 
 func (d *Daemon) unreadCountLocked() int {
@@ -296,7 +315,6 @@ func (d *Daemon) handleEvent(raw any) {
 		d.stopPairRefresh()
 		d.mu.Lock()
 		d.paired = true
-		d.pairGeneration++
 		d.mu.Unlock()
 		d.startMaintenance()
 		d.saveSession()
@@ -350,13 +368,10 @@ func (d *Daemon) handleEvent(raw any) {
 	case *events.ListenFatalError:
 		// The long poll runs inside libgm, outside withAuthRetry, so an
 		// invalidated session shows up here rather than as a failed request.
+		// libgm stops polling for good after a fatal error, so nothing will
+		// retry the session on its own: report it and wait for the user.
 		if isAuthError(evt.Error) {
-			go func() {
-				if d.repairSession() {
-					return
-				}
-				d.setState(wire.StateError, "Google sign-in expired. Open messages.google.com/web, then reopen this panel.")
-			}()
+			d.setAuthError(evt.Error)
 			return
 		}
 		d.setState(wire.StateError, fmt.Sprintf("%v", evt.Error))
