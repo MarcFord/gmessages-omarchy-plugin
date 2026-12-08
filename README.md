@@ -305,8 +305,13 @@ sync was meant to preserve.
 
 Reading the browser's cookies is reactive only: on an actual authentication
 failure, when our copy is known bad and the browser is the only other source.
-If the session is already gone the daemon re-pairs itself, which is usually
-silent once your account trusts the device.
+That is the one repair the daemon attempts on its own, and it tries it once.
+When that is not enough — `SESSION_COOKIE_INVALID` cannot be fixed with
+cookies at all — the daemon shows **Google sign-in expired — pair again**
+and waits. It never starts a pairing by itself: pairing makes your phone ask
+you to confirm, and an attempt nobody asked for looks like a spurious
+notification. Press **Try again** in the panel, or run `gmessagesd pair`, when
+you are ready.
 
 The practical consequence: **stay signed in to Google in the browser profile
 you paired from.** If you sign out there, the daemon loses its source of fresh
@@ -330,7 +335,8 @@ and why not:
 Press **Change** to pin one, or **Choose automatically** to go back to the
 default behaviour. The choice is stored in
 `~/.local/share/gmessages-omarchy/config.json` and is honoured by the
-background cookie sync too, so it keeps working with no panel open.
+daemon's reactive cookie refresh too, so it still applies with no panel
+open.
 
 ## Resource limits
 
