@@ -80,10 +80,109 @@ Panel {
   property string gifError: ""
   // Brief confirmation, so a copy is not silent.
   property bool copied: false
+  // Badge colour picker, opened from the palette button in the header.
+  property bool badgePickerOpen: false
+  property string badgeApplyError: ""
 
   function flashCopied() {
     root.copied = true
     copiedTimer.restart()
+  }
+
+  // Resolve a badgeColor setting the same way Widget.qml does, so the picker
+  // previews exactly what the bar will render.
+  function badgePreviewColor(value) {
+    var raw = String(value === undefined || value === null ? "" : value).trim().toLowerCase()
+    switch (raw) {
+      case "":
+      case "urgent":
+        return Color.urgent
+      case "accent":
+        return Color.accent
+      case "foreground":
+        return Color.foreground
+      case "background":
+        return Color.background
+      case "muted":
+        return Color.muted
+      default:
+        try {
+          var parsed = Qt.color(raw)
+          if (parsed && parsed.a > 0) return parsed
+        } catch (e) {}
+        return Color.urgent
+    }
+  }
+
+  // The shell owns shell.json, so persist through its bar command rather than
+  // writing the config from inside the shell process. Only the fixed theme
+  // names or a validated hex value ever reach the command line.
+  function applyBadgeColor(value) {
+    var raw = String(value === undefined || value === null ? "" : value).trim()
+    var lowered = raw.toLowerCase()
+    // Theme names are the normal case for the swatches; hex is only for the
+    // custom field. Both must be accepted or every theme click errors out.
+    var isThemeName = ["", "urgent", "accent", "foreground", "background",
+                       "muted"].indexOf(lowered) >= 0
+    var isHex = /^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(raw)
+    if (!isThemeName && !isHex) {
+      root.badgeApplyError = "Use a theme colour or hex such as #89b4fa"
+      return
+    }
+    root.badgeApplyError = ""
+    if (badgeColorProc.running) return
+    badgeColorProc.command = [
+      "omarchy", "bar", "set", "marcford.gmessages", "badgeColor",
+      isThemeName ? lowered : raw
+    ]
+    badgeColorProc.running = true
+  }
+
+  // Message bubbles show plain text, but http(s) URLs are turned into anchors
+  // so a link from a message can be opened directly in the browser. Everything
+  // is HTML-escaped first: a message is untrusted input and must never be able
+  // to inject markup into the bubble.
+  function linkifyMessage(text) {
+    var raw = text === undefined || text === null ? "" : String(text)
+
+    function esc(s) {
+      return String(s).replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;")
+    }
+    function cssColor(c) {
+      var color = typeof c === "string" ? Qt.color(c) : c
+      if (!color) return "#89b4fa"
+      function hex(v) {
+        var h = Math.round(v * 255).toString(16)
+        return h.length === 1 ? "0" + h : h
+      }
+      return "#" + hex(color.r) + hex(color.g) + hex(color.b)
+    }
+
+    var linkColor = cssColor(Color.accent)
+    var pattern = /https?:\/\/[^\s<>"']+/gi
+    var result = ""
+    var last = 0
+    var match
+    while ((match = pattern.exec(raw)) !== null) {
+      // Sentence punctuation immediately after a URL is not part of it.
+      var url = match[0].replace(/[.,;:!?]+$/, "")
+      if (url === "") continue
+      result += esc(raw.slice(last, match.index))
+      result += '<a href="' + esc(url) + '"><font color="' + linkColor + '"><u>'
+        + esc(url) + '</u></font></a>'
+      last = match.index + url.length
+    }
+    result += esc(raw.slice(last))
+    return result
+  }
+
+  function openMessageLink(url) {
+    if (!/^https?:\/\//i.test(url)) return
+    Qt.openUrlExternally(url)
   }
 
   Timer {
@@ -678,6 +777,19 @@ Panel {
     onExited: root.playingKey = ""
   }
 
+  // Persists a badge colour choice through `omarchy bar set`.
+  Process {
+    id: badgeColorProc
+    onExited: function(code) {
+      if (code !== 0) {
+        root.badgeApplyError = "Could not save colour (exit " + code + ")"
+        return
+      }
+      root.badgeApplyError = ""
+      root.badgePickerOpen = false
+    }
+  }
+
   Process {
     id: captureProc
     onExited: function(code) {
@@ -873,9 +985,24 @@ Panel {
           onClicked: root.refresh()
         }
 
+        PanelActionButton {
+          id: badgeBtn
+          anchors.right: refreshBtn.left
+          anchors.rightMargin: Style.space(6)
+          anchors.verticalCenter: parent.verticalCenter
+          iconText: "󰏘"
+          tooltipText: "Unread badge colour"
+          foreground: root.foreground
+          fontFamily: root.fontFamily
+          onClicked: {
+            root.badgeApplyError = ""
+            root.badgePickerOpen = !root.badgePickerOpen
+          }
+        }
+
         Text {
           id: statusText
-          anchors.right: refreshBtn.left
+          anchors.right: badgeBtn.left
           anchors.rightMargin: Style.space(8)
           anchors.verticalCenter: parent.verticalCenter
           text: Model.statusLine(gm.status)
@@ -891,6 +1018,120 @@ Panel {
         anchors.right: parent.right
         anchors.top: headerArea.bottom
         anchors.topMargin: Style.space(6)
+      }
+
+      // Badge colour picker. Lives in the panel rather than a separate
+      // settings window: the shell has no GUI for third-party widget settings.
+      Rectangle {
+        id: badgePicker
+        visible: root.badgePickerOpen
+        anchors.right: parent.right
+        anchors.top: headerArea.bottom
+        anchors.topMargin: Style.space(6)
+        z: 220
+        width: Style.space(240)
+        height: badgePickerColumn.implicitHeight + Style.space(16)
+        radius: Style.space(8)
+        color: Color.popups.background
+        border.width: 1
+        border.color: Color.popups.border
+
+        // Stops clicks on the picker chrome from falling through to the
+        // conversation list underneath.
+        MouseArea {
+          anchors.fill: parent
+          hoverEnabled: true
+          acceptedButtons: Qt.AllButtons
+        }
+
+        Column {
+          id: badgePickerColumn
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: parent.top
+          anchors.margins: Style.space(8)
+          spacing: Style.space(5)
+
+          Text {
+            text: "Unread badge colour"
+            color: root.foreground
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.body
+            font.bold: true
+          }
+
+          Repeater {
+            model: [
+              { label: "Urgent (default)", value: "" },
+              { label: "Accent", value: "accent" },
+              { label: "Foreground", value: "foreground" },
+              { label: "Muted", value: "muted" },
+              { label: "Background", value: "background" }
+            ]
+            delegate: Item {
+              width: badgePickerColumn.width
+              height: Style.space(22)
+
+              Rectangle {
+                id: swatch
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: Style.space(16)
+                height: width
+                radius: width / 2
+                color: root.badgePreviewColor(modelData.value)
+                border.width: 1
+                border.color: Color.popups.border
+              }
+
+              Text {
+                anchors.left: swatch.right
+                anchors.leftMargin: Style.space(8)
+                anchors.verticalCenter: parent.verticalCenter
+                text: modelData.label
+                color: root.foreground
+                font.family: root.fontFamily
+                font.pixelSize: Style.font.bodySmall
+              }
+
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: root.applyBadgeColor(modelData.value)
+              }
+            }
+          }
+
+          Row {
+            width: badgePickerColumn.width
+            spacing: Style.space(6)
+
+            TextField {
+              id: badgeHex
+              width: badgePickerColumn.width - Style.space(30)
+              placeholderText: "or #89b4fa"
+              foreground: root.foreground
+              onAccepted: root.applyBadgeColor(text)
+            }
+
+            PanelActionButton {
+              anchors.verticalCenter: parent.verticalCenter
+              iconText: "󰄲"
+              tooltipText: "Apply custom colour"
+              foreground: root.foreground
+              fontFamily: root.fontFamily
+              onClicked: root.applyBadgeColor(badgeHex.text)
+            }
+          }
+
+          Text {
+            visible: root.badgeApplyError !== ""
+            text: root.badgeApplyError
+            color: Color.urgent
+            font.family: root.fontFamily
+            font.pixelSize: Style.font.caption
+          }
+        }
       }
 
       // ---- body: pairing, daemon-down, or the client ----
@@ -2640,13 +2881,15 @@ Panel {
               height: visible ? implicitHeight : 0
               text: {
                 if (!rowRoot.msg) return ""
-                if (rowRoot.msg.deleted) return "Message deleted"
-                return rowRoot.msg.text || ""
+                if (rowRoot.msg.deleted) return root.linkifyMessage("Message deleted")
+                return root.linkifyMessage(rowRoot.msg.text || "")
               }
               color: rowRoot.msg && rowRoot.msg.deleted ? root.dim : root.foreground
               font.italic: rowRoot.msg ? rowRoot.msg.deleted === true : false
               wrapMode: TextEdit.Wrap
-              textFormat: TextEdit.PlainText
+              // RichText is needed for anchors. linkifyMessage escapes the
+              // message first, so only URLs we detected become markup.
+              textFormat: TextEdit.RichText
               font.family: root.fontFamily
               font.pixelSize: Style.font.body
 
@@ -2658,6 +2901,14 @@ Panel {
               // Keep the caret out of a message the user is only reading.
               activeFocusOnPress: true
               cursorVisible: false
+
+              // Clicking a detected URL opens it through the desktop's
+              // configured browser (Zen here), not inside the shell.
+              onLinkActivated: function(link) { root.openMessageLink(link) }
+
+              HoverHandler {
+                cursorShape: bubbleText.hoveredLink ? Qt.PointingHandCursor : Qt.IBeamCursor
+              }
 
               onSelectedTextChanged: root.textSelected = selectedText !== ""
 
