@@ -109,13 +109,16 @@ the device from your phone.
 
 ## Configuration
 
-Settings live in the bar widget entry in `~/.config/omarchy/shell.json`, and
-are editable from **Setup → Plugins**:
+Settings live in the bar widget entry in `~/.config/omarchy/shell.json`. Change
+them with `omarchy bar set marcford.gmessages <key> <value>`. The unread badge
+colour can also be changed from the palette button at the top of the Messages
+panel:
 
-| Key           | Default              | Meaning                                     |
-|---------------|----------------------|---------------------------------------------|
-| `autostart`   | `true`               | Try to start the systemd unit if unreachable |
-| `serviceName` | `gmessagesd.service` | Unit to start when `autostart` is on         |
+| Key           | Default              | Meaning                                                                                     |
+|---------------|----------------------|---------------------------------------------------------------------------------------------|
+| `autostart`   | `true`               | Try to start the systemd unit if unreachable                                                 |
+| `serviceName` | `gmessagesd.service` | Unit to start when `autostart` is on                                                         |
+| `badgeColor`  | `""`                 | Unread badge colour: theme name (`accent`, `foreground`, `background`, `muted`, `urgent`) or hex |
 
 ## Files
 
@@ -131,7 +134,9 @@ are editable from **Setup → Plugins**:
 ## Using it
 
 Click the bar icon to open the panel. Pick a conversation on the left, read the
-thread on the right, type in the composer and press Enter (or Send).
+thread on the right, type in the composer and press Enter (or Send). The bar
+badge counts unread threads among the conversations listed there (up to 50), so
+it never points at a thread the panel cannot show.
 
 Message text can be selected with the mouse and copied with Ctrl+C; Ctrl+A
 selects the whole message. Right-clicking a bubble copies the entire message

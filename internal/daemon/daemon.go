@@ -33,7 +33,7 @@ type Daemon struct {
 	auth    *libgm.AuthData
 	status  wire.Status
 	convs   map[string]wire.Conversation
-	order   []string // conversation IDs, newest first
+	order   []string // conversation IDs in display order: pinned first, then newest first, capped at convListLimit
 	selfIDs map[string]bool
 
 	media   *mediaCache
@@ -113,7 +113,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	}
 	d.mu.Lock()
 	d.auth = auth
-	d.client = libgm.NewClient(auth, nil, d.log.With().Str("component", "libgm").Logger(), exhttp.SensibleClientSettings)
+	d.client = libgm.NewClient(auth, nil, d.log.With().Str("component", "libgm").Logger(), exhttp.ClientSettings{})
 	d.client.SetEventHandler(d.handleEvent)
 	d.mu.Unlock()
 
@@ -129,7 +129,7 @@ func (d *Daemon) Start(ctx context.Context) error {
 	d.mu.Unlock()
 
 	d.setState(wire.StateConnecting, "")
-	if err := d.client.Connect(ctx); err != nil {
+	if err := d.client.Connect(d.maintCtx); err != nil {
 		// A failed connect is recoverable (phone offline, token expired), so
 		// surface it rather than exiting; the plugin shows a retry affordance.
 		d.setState(wire.StateError, err.Error())
@@ -261,10 +261,15 @@ func (d *Daemon) setState(state wire.ConnState, errMsg string) {
 	d.publish(wire.EventStatus, st)
 }
 
+// unreadCountLocked counts unread threads in the capped display order, not in
+// the whole cache. The panel only receives d.order, so an older unread thread
+// pushed past convListLimit would otherwise make the badge promise a message
+// the list cannot show. reorderLocked refreshes the order whenever
+// conversations change.
 func (d *Daemon) unreadCountLocked() int {
 	n := 0
-	for _, c := range d.convs {
-		if c.Unread {
+	for _, id := range d.order {
+		if d.convs[id].Unread {
 			n++
 		}
 	}

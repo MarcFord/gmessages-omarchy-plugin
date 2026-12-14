@@ -22,7 +22,8 @@
       "serviceName": "gmessagesd.service",
       "cameraDevice": "/dev/video0",
       "audioDevice": "default",
-      "normalizeVoice": true
+      "normalizeVoice": true,
+      "badgeColor": ""
     },
     "schema": [
       {
@@ -49,6 +50,14 @@
         "key": "normalizeVoice",
         "type": "boolean",
         "label": "Normalise voice recording level"
+      },
+      {
+        "key": "badgeColor",
+        "type": "string",
+        "label": "Unread badge colour",
+        "description": "Blank uses the theme urgent colour. Also accepts accent, foreground, background, muted, or a hex colour like #89b4fa.",
+        "defaultValue": "",
+        "placeholderText": "accent"
       }
     ]
   }
