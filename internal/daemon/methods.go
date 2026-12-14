@@ -182,7 +182,7 @@ func (d *Daemon) SetTyping(ctx context.Context, p wire.SetTypingParams) error {
 	if !p.Typing {
 		return nil
 	}
-	return c.SetTyping(ctx, p.ConversationID, nil)
+	return c.SetTyping(ctx, p.ConversationID, true, nil)
 }
 
 // Refresh re-pulls the conversation list from the phone.
