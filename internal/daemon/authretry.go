@@ -19,19 +19,21 @@ import (
 //
 // Rather than make the user re-pair, re-read the cookies from the browser
 // profile and retry once. The browser is already keeping them fresh.
+//
+// That is the only repair the daemon attempts on its own. When it is not
+// enough the daemon reports an error and waits. It must never start a
+// pairing by itself: pairing makes the phone ask the user to confirm, so an
+// unprompted attempt looks like a spurious notification, and a retry loop
+// of them spams the phone. Pairing is only ever started by an explicit
+// request — "Try again" in the panel, or `gmessagesd pair`.
 
 // cookieRefreshInterval throttles re-reads so a burst of failing calls cannot
 // hammer the cookie database.
 const cookieRefreshInterval = 30 * time.Second
 
-// repairInterval throttles automatic re-pairing. Re-pairing is cheap and
-// silent once the account trusts this device, but it must never become a loop.
-const repairInterval = 5 * time.Minute
-
 type cookieRefresher struct {
-	mu         sync.Mutex
-	last       time.Time
-	lastRepair time.Time
+	mu   sync.Mutex
+	last time.Time
 }
 
 // isSessionInvalid marks the failure Google returns once it has torn down the
@@ -65,19 +67,30 @@ func isAuthError(err error) bool {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
+	// 403 is included because libgm treats a 401 or 403 on the long poll
+	// alike as a fatal authentication failure.
 	return strings.Contains(msg, "401") ||
+		strings.Contains(msg, "403") ||
 		strings.Contains(msg, "invalid authentication") ||
 		strings.Contains(msg, "unauthenticated") ||
 		strings.Contains(msg, "oauth 2 access token")
 }
 
 // refreshBrowserCookies re-reads Google cookies from the browser and installs
-// them on the live client. Returns true when something was actually updated.
-func (d *Daemon) refreshBrowserCookies() bool {
+// them on the live client.
+//
+// refreshed reports whether the cookies were replaced. attempted reports
+// whether the browser was actually read; it is false when the throttle
+// declined because another refresh ran moments ago or is still running, which
+// leaves the outcome of that one to decide what the failure means. It does
+// not touch the connection state: the caller decides what a failure means,
+// and SetProfile uses it too, where it must not overwrite the hint the user
+// is reading on the pairing screen.
+func (d *Daemon) refreshBrowserCookies() (refreshed, attempted bool) {
 	d.cookies.mu.Lock()
 	if time.Since(d.cookies.last) < cookieRefreshInterval {
 		d.cookies.mu.Unlock()
-		return false
+		return false, false
 	}
 	d.cookies.last = time.Now()
 	d.cookies.mu.Unlock()
@@ -91,7 +104,7 @@ func (d *Daemon) refreshBrowserCookies() bool {
 		auth := d.auth
 		d.mu.RUnlock()
 		if auth == nil {
-			return false
+			return false, true
 		}
 		changed := changedCookies(auth, cookies)
 		auth.SetCookies(cookies)
@@ -100,94 +113,55 @@ func (d *Daemon) refreshBrowserCookies() bool {
 			Str("profile", p.Name).
 			Strs("updated", changed).
 			Msg("Refreshed Google cookies from browser")
-		return true
+		return true, true
 	}
 
 	d.log.Warn().Msg("Could not refresh cookies from any browser profile")
-	d.setState(wire.StateError,
-		"Google sign-in expired. Open messages.google.com/web in your browser to refresh it.")
-	return false
+	return false, true
 }
 
-// repairSession re-runs Gaia pairing to replace a session Google has
-// invalidated. Once the account already trusts this device the phone does not
-// prompt again, so this is usually invisible.
-func (d *Daemon) repairSession() bool {
-	d.cookies.mu.Lock()
-	if time.Since(d.cookies.lastRepair) < repairInterval {
-		d.cookies.mu.Unlock()
-		return false
-	}
-	d.cookies.lastRepair = time.Now()
-	d.cookies.mu.Unlock()
-
-	d.log.Warn().Msg("Session invalidated by Google; re-pairing automatically")
-
-	d.mu.RLock()
-	before := d.pairGeneration
-	d.mu.RUnlock()
-
-	if err := d.PairFromBrowser(); err != nil {
-		d.log.Error().Err(err).Msg("Automatic re-pair failed")
-		return false
-	}
-
-	// Wait for the pairing itself to complete, not merely for the connection
-	// to look healthy: the long poll recovering on its own would otherwise be
-	// mistaken for success while the phone is still being asked to confirm.
-	for i := 0; i < 90; i++ {
-		time.Sleep(time.Second)
-
-		d.mu.RLock()
-		now := d.pairGeneration
-		state := d.status.State
-		d.mu.RUnlock()
-
-		if now != before {
-			d.log.Info().Msg("Re-paired successfully")
-			return true
-		}
-		// Pairing gave up or was rejected; stop waiting.
-		if state == wire.StateError || state == wire.StateUnpaired {
-			d.log.Warn().Str("state", string(state)).Msg("Re-pair did not complete")
-			return false
-		}
-	}
-	d.log.Warn().Msg("Re-pair timed out")
-	return false
+// setAuthError reports an authentication failure the daemon could not recover
+// from. It only ever changes the status: the stored session is kept, because
+// the failure does not mean Google has signed the device out (GaiaLoggedOut
+// is that, and is handled separately) and discarding it here would lose it
+// for nothing. What is needed is a new pairing, and that waits for the user.
+func (d *Daemon) setAuthError(err error) {
+	d.log.Warn().Err(err).Msg("Authentication failed; waiting for the user to pair again")
+	d.setError(
+		"Google sign-in expired — pair again",
+		"Google no longer accepts this sign-in and the daemon will not pair again on its own. "+
+			"Press \"Try again\" and confirm the emoji shown on your phone.")
 }
 
-// withAuthRetry runs op and, on an authentication failure, tries to restore
-// access before giving up: fresh cookies first, then a full re-pair when the
-// session itself has been torn down.
+// withAuthRetry runs op and, on an authentication failure, tries the one
+// repair that needs nothing from the user: fresh cookies from the browser,
+// then a single retry. If that is not enough the failure is reported and the
+// caller's error returned as is.
 func withAuthRetry[T any](d *Daemon, op func() (T, error)) (T, error) {
 	result, err := op()
 	if !isAuthError(err) {
 		return result, err
 	}
 
-	// A dead session cannot be revived with cookies, so skip straight to
-	// re-pairing rather than burning a round trip.
-	if isSessionInvalid(err) {
-		if !d.repairSession() {
+	// A dead session cannot be revived with cookies, so do not even read
+	// the browser; it needs a new pairing.
+	if !isSessionInvalid(err) {
+		d.log.Warn().Err(err).Msg("Request failed authentication; refreshing cookies")
+		refreshed, attempted := d.refreshBrowserCookies()
+		switch {
+		case !attempted:
+			// Another refresh ran moments ago. It either already reported
+			// the failure or is still recovering from it; either way this
+			// call must not speak for it.
 			return result, err
+		case refreshed:
+			result, err = op()
+			if !isAuthError(err) {
+				return result, err
+			}
 		}
-		return op()
 	}
 
-	d.log.Warn().Err(err).Msg("Request failed authentication; refreshing cookies")
-	if !d.refreshBrowserCookies() {
-		return result, err
-	}
-
-	result, err = op()
-	if !isAuthError(err) {
-		return result, err
-	}
-
-	// Fresh cookies were not enough; the session is gone.
-	if !d.repairSession() {
-		return result, err
-	}
-	return op()
+	d.setAuthError(err)
+	return result, err
 }
